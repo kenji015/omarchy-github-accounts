@@ -323,6 +323,16 @@ function firstExisting(candidates, findOutput) {
   return ""
 }
 
+// The agent socket ssh would ask: IdentityAgent from `ssh -G` (1Password and
+// the like set one), else $SSH_AUTH_SOCK; "" when there is none to ask.
+function agentSocket(sshGText, envSocket, home) {
+  var match = String(sshGText || "").match(/^identityagent (.+)$/im)
+  var value = match ? match[1].trim() : "SSH_AUTH_SOCK"
+  if (value.toLowerCase() === "none") return ""
+  if (/^\$?ssh_auth_sock$/i.test(value)) value = String(envSocket || "")
+  return expandKeyPath(value, home)
+}
+
 function keyOwner(identities, keyPath) {
   if (!identities || !keyPath) return ""
   for (var login in identities) {
@@ -334,11 +344,13 @@ function keyOwner(identities, keyPath) {
 // What the card says about SSH:
 //   kind "own"     the widget's core.sshCommand, with its key
 //   kind "custom"  a core.sshCommand the user wrote, left alone
-//   kind "default" no core.sshCommand, ssh's own pick
+//   kind "agent"   no core.sshCommand, and an ssh-agent holds keys: ssh
+//                  offers those first, so no single key file can be named
+//   kind "default" no core.sshCommand, ssh's own pick from its key files
 //   kind "none"    no key found
 // owner is the account the key is saved for in github-accounts.json, and
 // wrongAccount is set when that's not the active one while ssh falls back to it.
-function sshStatus(gitIdentity, identities, activeLogin, defaultKey) {
+function sshStatus(gitIdentity, identities, activeLogin, defaultKey, agentHasKeys) {
   var sshCommand = gitIdentity ? String(gitIdentity.sshCommand || "") : ""
   var result = { kind: "none", key: "", owner: "", wrongAccount: false }
   if (isOwnSshCommand(sshCommand)) {
@@ -346,6 +358,9 @@ function sshStatus(gitIdentity, identities, activeLogin, defaultKey) {
     result.key = keyPathOf(sshCommand)
   } else if (sshCommand !== "") {
     result.kind = "custom"
+    return result
+  } else if (agentHasKeys) {
+    result.kind = "agent"
     return result
   } else if (defaultKey) {
     result.kind = "default"

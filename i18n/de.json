@@ -22,5 +22,6 @@
   "popup.sshDefault": "SSH-Schlüssel für Git: %1 (Standard)",
   "popup.sshDefaultOwner": "SSH-Schlüssel für Git: %1 (Standard, %2)",
   "popup.sshCustom": "SSH für Git: eigener core.sshCommand",
-  "popup.sshWrongAccount": "%1 hat keinen eigenen SSH-Schlüssel, git push über SSH läuft daher als %2."
+  "popup.sshWrongAccount": "%1 hat keinen eigenen SSH-Schlüssel, git push über SSH läuft daher als %2.",
+  "popup.sshAgent": "SSH-Schlüssel für Git: über deinen ssh-agent"
 }

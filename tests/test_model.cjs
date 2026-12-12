@@ -303,4 +303,23 @@ test("ssh status: own and custom sshCommand", () => {
   assert.strictEqual(Model.fileName("/h/.ssh/id_ed25519"), "id_ed25519")
 })
 
+// ---- ssh-agent ----
+
+test("agent socket: SSH_AUTH_SOCK by default, IdentityAgent wins, none disables", () => {
+  assert.strictEqual(Model.agentSocket("hostname github.com", "/run/user/1000/ssh-agent.socket", HOME), "/run/user/1000/ssh-agent.socket")
+  assert.strictEqual(Model.agentSocket("identityagent SSH_AUTH_SOCK", "/run/a.sock", HOME), "/run/a.sock")
+  assert.strictEqual(Model.agentSocket("identityagent ~/.1password/agent.sock", "/run/a.sock", HOME), "/home/alice/.1password/agent.sock")
+  assert.strictEqual(Model.agentSocket("identityagent none", "/run/a.sock", HOME), "")
+  assert.strictEqual(Model.agentSocket("hostname github.com", "", HOME), "")
+  assert.strictEqual(Model.agentSocket("identityagent /tmp/$(id)", "", HOME), "")
+})
+
+test("ssh status: an agent with keys is named instead of a guessed file", () => {
+  assert.deepStrictEqual(plain(Model.sshStatus({ sshCommand: "" }, {}, "kenji", "/h/.ssh/id_ed25519", true)),
+    { kind: "agent", key: "", owner: "", wrongAccount: false })
+  assert.strictEqual(Model.sshStatus({ sshCommand: "" }, {}, "kenji", "/h/.ssh/id_ed25519", false).kind, "default")
+  // The widget's own key still wins: IdentitiesOnly makes ssh use exactly it.
+  assert.strictEqual(Model.sshStatus({ sshCommand: own("/h/k") }, {}, "kenji", "", true).kind, "own")
+})
+
 console.log(`${passed} passed`)

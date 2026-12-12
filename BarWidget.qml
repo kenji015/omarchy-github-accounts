@@ -38,7 +38,8 @@ BarWidget {
   // The key ssh picks by itself when git has no core.sshCommand.
   property var sshCandidates: []
   property string defaultSshKey: ""
-  readonly property var ssh: Model.sshStatus(gitIdentity, identities, activeLogin, defaultSshKey)
+  property bool agentHasKeys: false
+  readonly property var ssh: Model.sshStatus(gitIdentity, identities, activeLogin, defaultSshKey, agentHasKeys)
   property bool gitLoaded: false
   property var gitQueue: []
 
@@ -70,7 +71,7 @@ BarWidget {
 
   // Local only: `ssh -G` resolves the config without connecting.
   function refreshSshDefault() {
-    if (sshConfigProcess.running || keyFindProcess.running) return
+    if (sshConfigProcess.running || keyFindProcess.running || agentProcess.running) return
     sshConfigProcess.command = ["ssh", "-G", Model.isSafeHost(activeHost) ? activeHost : "github.com"]
     sshConfigProcess.running = true
   }
@@ -243,6 +244,12 @@ BarWidget {
     stdout: StdioCollector { id: sshConfigStdout; waitForEnd: true }
     onExited: function(exitCode) {
       root.sshCandidates = exitCode === 0 ? Model.parseSshIdentityFiles(sshConfigStdout.text, root.env.HOME) : []
+      var socket = exitCode === 0 ? Model.agentSocket(sshConfigStdout.text, Quickshell.env("SSH_AUTH_SOCK"), root.env.HOME) : ""
+      if (socket === "") root.agentHasKeys = false
+      else {
+        agentProcess.environment = ({ SSH_AUTH_SOCK: socket })
+        agentProcess.running = true
+      }
       var command = Model.existingFilesCommand(root.sshCandidates)
       if (command.length === 0) { root.defaultSshKey = ""; return }
       keyFindProcess.command = command
@@ -257,6 +264,15 @@ BarWidget {
     command: []
     stdout: StdioCollector { id: keyFindStdout; waitForEnd: true }
     onExited: root.defaultSshKey = Model.firstExisting(root.sshCandidates, keyFindStdout.text)
+  }
+
+  // `ssh-add -l` exits 0 only when the agent holds at least one key; it lists
+  // fingerprints, nothing secret, and the output isn't kept.
+  Process {
+    id: agentProcess
+    running: false
+    command: ["ssh-add", "-l"]
+    onExited: function(exitCode) { root.agentHasKeys = exitCode === 0 }
   }
 
   Process {
@@ -387,6 +403,7 @@ BarWidget {
       Note {
         visible: root.gitLoaded && root.ssh.kind !== "none"
         text: root.ssh.kind === "custom" ? strings.t("popup.sshCustom")
+          : root.ssh.kind === "agent" ? strings.t("popup.sshAgent")
           : root.ssh.kind === "own"
             ? (root.ssh.owner !== "" ? strings.t("popup.sshKeyOwner").arg(Model.fileName(root.ssh.key)).arg(root.ssh.owner)
                                      : strings.t("popup.sshKey").arg(Model.fileName(root.ssh.key)))
