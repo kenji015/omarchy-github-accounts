@@ -1,10 +1,10 @@
 # GitHub Accounts for Omarchy
 
-A bar widget for the Omarchy shell that shows which GitHub account the GitHub CLI (`gh`) is signed in with, and switches between your signed-in accounts in one click. When you switch, it also sets the global git commit identity (`user.name` and `user.email`) that belongs to that account.
+A bar widget for the Omarchy shell that shows which GitHub account the GitHub CLI (`gh`) is signed in with, and switches between your signed-in accounts in one click. When you switch, it also sets the global git commit identity (`user.name` and `user.email`) that belongs to that account and, if you saved one, the SSH key git pushes with.
 
 - The bar shows the GitHub icon and the active login. It turns to the theme's alert color when git would commit under an identity that doesn't belong to the active account.
 - Clicking it opens a card that lists every signed-in account (grouped by host for GitHub Enterprise), the current git identity, **Add account…** and **Edit identities…**.
-- Clicking another account runs `gh auth switch`, then `git config --global user.name` and `user.email`. Clicking the active account puts its identity back if it was changed elsewhere.
+- Clicking another account runs `gh auth switch`, then `git config --global user.name`, `user.email` and, with a saved key, `core.sshCommand`. Clicking the active account puts its identity back if it was changed elsewhere.
 
 English and German are included. Other languages show English.
 
@@ -35,19 +35,35 @@ gh auth login
 
 ```json
 {
-  "alice": { "name": "Alice Example", "email": "alice@example.com" },
-  "alice-work": { "name": "Alice Example", "email": "alice@company.com" }
+  "alice": { "name": "Alice Example", "email": "alice@example.com", "sshKey": "~/.ssh/id_ed25519_alice" },
+  "alice-work": { "name": "Alice Example", "email": "alice@company.com", "sshKey": "~/.ssh/id_ed25519_work" }
 }
 ```
 
 **Edit identities…** creates this file the first time you click it, with every signed-in account listed and the active one filled with your current git identity, then opens it in your editor. The widget never creates or overwrites it on its own. An account with no entry only switches `gh` and leaves git as it is.
 
+`sshKey` is optional, see below.
+
+### SSH keys (optional)
+
+If you push over SSH, give each account its own key in `sshKey`. GitHub doesn't let two accounts share one key, so create one per account and add it under that account's Settings → SSH and GPG keys:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_work -C "alice@company.com"
+```
+
+On a switch the widget sets `core.sshCommand` to `ssh -i '<key>' -o IdentitiesOnly=yes`, so git uses exactly that key. Switching to an account without `sshKey` removes that setting again, but only if the widget set it: a `core.sshCommand` you wrote yourself is never replaced or removed. The path may start with `~/` and can contain letters, digits and `. _ - + @ /`, but no spaces or quotes, because git runs this command through a shell. It applies to git only; a plain `ssh git@github.com` still uses your default key.
+
+The card always shows which key git pushes with. Without a `core.sshCommand` that's the key ssh picks by itself, found locally with `ssh -G` (a running ssh-agent may offer its own keys first). If that default key is saved as another account's `sshKey`, the card warns that pushes over SSH run as that account. That happens when you have one key, say for `alice`, and switch to `alice-work`, which has none.
+
+### Private email
+
 To keep your email private, use your GitHub noreply address (`ID+login@users.noreply.github.com`, under GitHub's Settings → Emails).
 
 ## What it changes, and what it doesn't
 
-- **Changes:** the active `gh` account (`~/.config/gh/hosts.yml`, through `gh auth switch`) and the global `user.name` and `user.email` in your git config, through `git config --global`. Git for HTTPS remotes signs in through `gh` when you've run `gh auth setup-git`, so pushes follow the active account too.
-- **Doesn't change:** SSH keys. With SSH remotes, `git push` still uses your SSH key, whichever account is active. Repository-local identities (`git config user.email` inside a repo) also win over the global one.
+- **Changes:** the active `gh` account (`~/.config/gh/hosts.yml`, through `gh auth switch`) and in your global git config `user.name`, `user.email` and, for accounts with an `sshKey`, `core.sshCommand`, through `git config --global`. Git for HTTPS remotes signs in through `gh` when you've run `gh auth setup-git`, so pushes follow the active account too.
+- **Doesn't change:** your SSH keys or `~/.ssh/config`. Without an `sshKey`, `git push` over SSH uses your usual key, whichever account is active. Settings inside a single repository (`git config user.email` or `core.sshCommand` there) win over the global ones.
 - **Network:** none. The widget reads `gh`'s local config file instead of running `gh auth status`, which would query GitHub. Tokens are never read; they stay in your keyring or in `gh`'s config.
 
 ## Removal

@@ -159,8 +159,38 @@ function identitiesPath(env) {
   return base + "/omarchy/github-accounts.json"
 }
 
-// Returns { identities: { login: { name, email } }, error: "" | "invalid" }.
-function parseIdentities(text) {
+// The key path ends up inside core.sshCommand, which git runs through a
+// shell, so only plain path characters are allowed (no spaces, quotes, $, ;)
+// and ~ is expanded here rather than by that shell.
+function expandKeyPath(value, home) {
+  if (typeof value !== "string" || value === "" || value.length > 1024) return ""
+  var path = value
+  if (path.indexOf("~/") === 0) {
+    if (!home || !/^\/[A-Za-z0-9._/@+-]*$/.test(home)) return ""
+    path = home.replace(/\/+$/, "") + path.slice(1)
+  }
+  if (path[0] !== "/" || !/^\/[A-Za-z0-9._/@+~-]+$/.test(path) || /(^|\/)\.\.(\/|$)/.test(path)) return ""
+  return path
+}
+
+// What the widget writes into core.sshCommand, and how it recognizes its own
+// value again: a command the user set by hand is never replaced or removed.
+function sshCommandFor(keyPath) {
+  return "ssh -i '" + keyPath + "' -o IdentitiesOnly=yes"
+}
+
+function isOwnSshCommand(value) {
+  return typeof value === "string" && /^ssh -i '\/[A-Za-z0-9._/@+~-]+' -o IdentitiesOnly=yes$/.test(value)
+}
+
+function keyPathOf(sshCommand) {
+  var match = isOwnSshCommand(sshCommand) ? sshCommand.match(/^ssh -i '([^']+)'/) : null
+  return match ? match[1] : ""
+}
+
+// Returns { identities: { login: { name, email, sshKey, sshKeyInvalid } }, error: "" | "invalid" }.
+// sshKey is optional; an unusable one keeps the entry but leaves SSH alone.
+function parseIdentities(text, home) {
   var source = String(text || "")
   if (source.trim() === "") return { identities: {}, error: "" }
   if (source.length > MAX_TEXT) return { identities: {}, error: "invalid" }
@@ -175,7 +205,14 @@ function parseIdentities(text) {
     var entry = data[login]
     if (!isSafeLogin(login) || !entry || typeof entry !== "object") continue
     if (!isSafeName(entry.name) || !isSafeEmail(entry.email)) continue
-    identities[login] = { name: entry.name, email: entry.email }
+    var rawKey = entry.sshKey === undefined || entry.sshKey === null ? "" : entry.sshKey
+    var sshKey = expandKeyPath(rawKey, home)
+    identities[login] = {
+      name: entry.name,
+      email: entry.email,
+      sshKey: sshKey,
+      sshKeyInvalid: rawKey !== "" && sshKey === ""
+    }
     count++
   }
   return { identities: identities, error: "" }
@@ -188,6 +225,7 @@ function identityFor(identities, login) {
 
 // A starting github-accounts.json: one entry per signed-in login, the active
 // one filled with the current git identity, the rest left blank to fill in.
+// sshKey is listed empty so the field is there to find.
 function identitiesTemplate(accounts, activeLogin, gitIdentity) {
   var data = {}
   for (var i = 0; i < (accounts || []).length; i++) {
@@ -196,34 +234,132 @@ function identitiesTemplate(accounts, activeLogin, gitIdentity) {
     var useGit = login === activeLogin && !!gitIdentity
     data[login] = {
       name: useGit && isSafeName(gitIdentity.name) ? gitIdentity.name : "",
-      email: useGit && isSafeEmail(gitIdentity.email) ? gitIdentity.email : ""
+      email: useGit && isSafeEmail(gitIdentity.email) ? gitIdentity.email : "",
+      sshKey: useGit ? keyPathOf(gitIdentity.sshCommand) : ""
     }
   }
   return JSON.stringify(data, null, 2) + "\n"
 }
 
-// Output of `git config --global --get-regexp ^user\.(name|email)$`.
+// Output of `git config --global --get-regexp ^(user\.(name|email)|core\.sshcommand)$`
+// (git prints the keys lowercased).
 function parseGitIdentity(text) {
   var lines = String(text || "").split(/\r?\n/)
-  var result = { name: "", email: "" }
+  var result = { name: "", email: "", sshCommand: "" }
   for (var i = 0; i < lines.length; i++) {
-    var match = lines[i].match(/^user\.(name|email) (.*)$/)
-    if (match && match[2].length <= 254) result[match[1]] = match[2]
+    var match = lines[i].match(/^(user\.name|user\.email|core\.sshcommand) (.*)$/)
+    if (!match || match[2].length > 1024) continue
+    if (match[1] === "user.name") result.name = match[2]
+    else if (match[1] === "user.email") result.email = match[2]
+    else result.sshCommand = match[2]
   }
   return result
 }
 
+// What SSH should look like for this identity: "set" to its key, "clear" a
+// key the widget set for another account, or "keep" whatever is there.
+function sshPlan(current, wanted) {
+  if (!wanted || wanted.sshKeyInvalid) return "keep"
+  if (typeof wanted.sshKey === "string" && wanted.sshKey !== "") return "set"
+  return current && isOwnSshCommand(current.sshCommand) ? "clear" : "keep"
+}
+
 function identityMatches(current, wanted) {
-  return !!current && !!wanted && current.name === wanted.name && current.email === wanted.email
+  if (!current || !wanted || current.name !== wanted.name || current.email !== wanted.email) return false
+  var plan = sshPlan(current, wanted)
+  if (plan === "set") return current.sshCommand === sshCommandFor(wanted.sshKey)
+  return plan === "keep"
 }
 
 // One argv per git call, run in order; empty when the identity is unsafe.
-function gitIdentityCommands(identity) {
+function gitIdentityCommands(identity, current) {
   if (!identity || !isSafeName(identity.name) || !isSafeEmail(identity.email)) return []
-  return [
+  var commands = [
     ["git", "config", "--global", "user.name", identity.name],
     ["git", "config", "--global", "user.email", identity.email]
   ]
+  var plan = sshPlan(current, identity)
+  if (plan === "set") {
+    var sshCommand = sshCommandFor(identity.sshKey)
+    // git runs this through a shell: write nothing that isn't exactly the
+    // widget's own, plain-path form.
+    if (!isOwnSshCommand(sshCommand) || /(^|\/)\.\.(\/|$)/.test(identity.sshKey)) return []
+    commands.push(["git", "config", "--global", "core.sshCommand", sshCommand])
+  }
+  else if (plan === "clear") commands.push(["git", "config", "--global", "--unset", "core.sshCommand"])
+  return commands
+}
+
+// ---- Which SSH key git would use --------------------------------------------
+//
+// Without core.sshCommand, ssh picks a key by itself: the IdentityFile lines
+// `ssh -G <host>` prints (its defaults, or ~/.ssh/config's), the first one
+// that exists. A running ssh-agent can offer its keys first, so this is the
+// best local guess, never a network check.
+
+function parseSshIdentityFiles(text, home) {
+  var lines = String(text || "").split(/\r?\n/)
+  var files = []
+  for (var i = 0; i < lines.length && files.length < 16; i++) {
+    var match = lines[i].match(/^identityfile (.+)$/i)
+    if (!match) continue
+    var path = expandKeyPath(match[1].trim(), home)
+    if (path !== "" && files.indexOf(path) < 0) files.push(path)
+  }
+  return files
+}
+
+// argv that prints which of the candidate files exist, one per line.
+function existingFilesCommand(paths) {
+  var safe = (paths || []).filter(function(p) { return expandKeyPath(p, "") === p })
+  return safe.length ? ["find", "-L"].concat(safe, ["-maxdepth", "0", "-type", "f"]) : []
+}
+
+// The first candidate, in ssh's order, that find reported.
+function firstExisting(candidates, findOutput) {
+  var found = String(findOutput || "").split(/\r?\n/)
+  for (var i = 0; i < (candidates || []).length; i++)
+    if (found.indexOf(candidates[i]) >= 0) return candidates[i]
+  return ""
+}
+
+function keyOwner(identities, keyPath) {
+  if (!identities || !keyPath) return ""
+  for (var login in identities) {
+    if (Object.prototype.hasOwnProperty.call(identities, login) && identities[login].sshKey === keyPath) return login
+  }
+  return ""
+}
+
+// What the card says about SSH:
+//   kind "own"     the widget's core.sshCommand, with its key
+//   kind "custom"  a core.sshCommand the user wrote, left alone
+//   kind "default" no core.sshCommand, ssh's own pick
+//   kind "none"    no key found
+// owner is the account the key is saved for in github-accounts.json, and
+// wrongAccount is set when that's not the active one while ssh falls back to it.
+function sshStatus(gitIdentity, identities, activeLogin, defaultKey) {
+  var sshCommand = gitIdentity ? String(gitIdentity.sshCommand || "") : ""
+  var result = { kind: "none", key: "", owner: "", wrongAccount: false }
+  if (isOwnSshCommand(sshCommand)) {
+    result.kind = "own"
+    result.key = keyPathOf(sshCommand)
+  } else if (sshCommand !== "") {
+    result.kind = "custom"
+    return result
+  } else if (defaultKey) {
+    result.kind = "default"
+    result.key = defaultKey
+  } else {
+    return result
+  }
+  result.owner = keyOwner(identities, result.key)
+  result.wrongAccount = result.kind === "default" && result.owner !== "" && activeLogin !== "" && result.owner !== activeLogin
+  return result
+}
+
+function fileName(path) {
+  return String(path || "").replace(/^.*\//, "")
 }
 
 // One line of gh's error output, short enough for the popup.

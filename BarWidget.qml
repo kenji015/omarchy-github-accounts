@@ -33,6 +33,12 @@ BarWidget {
   property bool editAfterSave: false
   property string gitName: ""
   property string gitEmail: ""
+  property string gitSshCommand: ""
+  readonly property var gitIdentity: ({ name: gitName, email: gitEmail, sshCommand: gitSshCommand })
+  // The key ssh picks by itself when git has no core.sshCommand.
+  property var sshCandidates: []
+  property string defaultSshKey: ""
+  readonly property var ssh: Model.sshStatus(gitIdentity, identities, activeLogin, defaultSshKey)
   property bool gitLoaded: false
   property var gitQueue: []
 
@@ -45,7 +51,7 @@ BarWidget {
   readonly property bool showHosts: Model.hostCount(accounts) > 1
   readonly property var wantedIdentity: Model.identityFor(identities, activeLogin)
   readonly property bool identityMismatch: signedIn && wantedIdentity !== null && gitLoaded
-    && !Model.identityMatches({ name: gitName, email: gitEmail }, wantedIdentity)
+    && !Model.identityMatches(gitIdentity, wantedIdentity)
 
   function close() { popupOpen = false }
 
@@ -57,12 +63,20 @@ BarWidget {
   }
 
   function applyIdentities(text) {
-    var parsed = Model.parseIdentities(text)
+    var parsed = Model.parseIdentities(text, root.env.HOME)
     identities = parsed.identities
     identitiesInvalid = parsed.error !== ""
   }
 
+  // Local only: `ssh -G` resolves the config without connecting.
+  function refreshSshDefault() {
+    if (sshConfigProcess.running || keyFindProcess.running) return
+    sshConfigProcess.command = ["ssh", "-G", Model.isSafeHost(activeHost) ? activeHost : "github.com"]
+    sshConfigProcess.running = true
+  }
+
   function refreshGit() {
+    refreshSshDefault()
     if (gitReadProcess.running || gitWriteProcess.running) return
     gitReadProcess.running = true
   }
@@ -93,7 +107,7 @@ BarWidget {
   }
 
   function applyIdentity(login) {
-    var commands = Model.gitIdentityCommands(Model.identityFor(identities, login))
+    var commands = Model.gitIdentityCommands(Model.identityFor(identities, login), gitIdentity)
     if (commands.length === 0) { finish(); return }
     gitQueue = commands
     runNextGit()
@@ -128,7 +142,7 @@ BarWidget {
       return
     }
     editAfterSave = true
-    identitiesFile.setText(Model.identitiesTemplate(accounts, activeLogin, { name: gitName, email: gitEmail }))
+    identitiesFile.setText(Model.identitiesTemplate(accounts, activeLogin, gitIdentity))
   }
 
   function openIdentities() {
@@ -210,15 +224,39 @@ BarWidget {
   Process {
     id: gitReadProcess
     running: false
-    command: ["git", "config", "--global", "--get-regexp", "^user\\.(name|email)$"]
+    command: ["git", "config", "--global", "--get-regexp", "^(user\\.(name|email)|core\\.sshcommand)$"]
     stdout: StdioCollector { id: gitReadStdout; waitForEnd: true }
     // Exit 1 just means no identity is set.
     onExited: function(exitCode) {
       var parsed = Model.parseGitIdentity(exitCode === 0 ? gitReadStdout.text : "")
       root.gitName = parsed.name
       root.gitEmail = parsed.email
+      root.gitSshCommand = parsed.sshCommand
       root.gitLoaded = true
     }
+  }
+
+  Process {
+    id: sshConfigProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: sshConfigStdout; waitForEnd: true }
+    onExited: function(exitCode) {
+      root.sshCandidates = exitCode === 0 ? Model.parseSshIdentityFiles(sshConfigStdout.text, root.env.HOME) : []
+      var command = Model.existingFilesCommand(root.sshCandidates)
+      if (command.length === 0) { root.defaultSshKey = ""; return }
+      keyFindProcess.command = command
+      keyFindProcess.running = true
+    }
+  }
+
+  // find prints the candidates that exist; missing ones only go to stderr.
+  Process {
+    id: keyFindProcess
+    running: false
+    command: []
+    stdout: StdioCollector { id: keyFindStdout; waitForEnd: true }
+    onExited: root.defaultSshKey = Model.firstExisting(root.sshCandidates, keyFindStdout.text)
   }
 
   Process {
@@ -342,6 +380,30 @@ BarWidget {
         text: root.gitEmail !== "" || root.gitName !== ""
           ? strings.t("popup.gitIdentity").arg(root.gitName).arg(root.gitEmail)
           : strings.t("popup.gitIdentityNone")
+      }
+
+      // The key git pushes with: the widget's own, ssh's default pick, or
+      // a core.sshCommand of the user's, which is left alone.
+      Note {
+        visible: root.gitLoaded && root.ssh.kind !== "none"
+        text: root.ssh.kind === "custom" ? strings.t("popup.sshCustom")
+          : root.ssh.kind === "own"
+            ? (root.ssh.owner !== "" ? strings.t("popup.sshKeyOwner").arg(Model.fileName(root.ssh.key)).arg(root.ssh.owner)
+                                     : strings.t("popup.sshKey").arg(Model.fileName(root.ssh.key)))
+            : (root.ssh.owner !== "" ? strings.t("popup.sshDefaultOwner").arg(Model.fileName(root.ssh.key)).arg(root.ssh.owner)
+                                     : strings.t("popup.sshDefault").arg(Model.fileName(root.ssh.key)))
+      }
+
+      Note {
+        visible: root.gitLoaded && root.ssh.wrongAccount
+        color: Commons.Color.urgent
+        text: strings.t("popup.sshWrongAccount").arg(root.activeLogin).arg(root.ssh.owner)
+      }
+
+      Note {
+        visible: root.wantedIdentity !== null && root.wantedIdentity.sshKeyInvalid
+        color: Commons.Color.urgent
+        text: strings.t("popup.sshKeyInvalid").arg(root.activeLogin)
       }
 
       Note {

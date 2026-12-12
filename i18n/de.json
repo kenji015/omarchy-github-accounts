@@ -15,5 +15,12 @@
   "popup.identitiesInvalid": "github-accounts.json ist kein gültiges JSON.",
   "popup.add": "Konto hinzufügen…",
   "popup.editIdentities": "Identitäten bearbeiten…",
-  "popup.hint": "Wechselt das gh-Konto und die globale Git-Identität. SSH-Schlüssel bleiben unverändert."
+  "popup.hint": "Wechselt das gh-Konto, die globale Git-Identität und, falls hinterlegt, den SSH-Schlüssel für Git.",
+  "popup.sshKey": "SSH-Schlüssel für Git: %1",
+  "popup.sshKeyInvalid": "Der sshKey für %1 ist nicht verwendbar: Gib einen Pfad wie ~/.ssh/id_ed25519_arbeit an, ohne Leerzeichen oder Anführungszeichen. SSH bleibt unverändert.",
+  "popup.sshKeyOwner": "SSH-Schlüssel für Git: %1 (%2)",
+  "popup.sshDefault": "SSH-Schlüssel für Git: %1 (Standard)",
+  "popup.sshDefaultOwner": "SSH-Schlüssel für Git: %1 (Standard, %2)",
+  "popup.sshCustom": "SSH für Git: eigener core.sshCommand",
+  "popup.sshWrongAccount": "%1 hat keinen eigenen SSH-Schlüssel, git push über SSH läuft daher als %2."
 }

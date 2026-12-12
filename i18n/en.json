@@ -15,5 +15,12 @@
   "popup.identitiesInvalid": "github-accounts.json is not valid JSON.",
   "popup.add": "Add account…",
   "popup.editIdentities": "Edit identities…",
-  "popup.hint": "Switches the gh account and the global git identity. SSH keys stay as they are."
+  "popup.hint": "Switches the gh account, the global git identity and, when one is saved, the SSH key git uses.",
+  "popup.sshKey": "SSH key for git: %1",
+  "popup.sshKeyInvalid": "The sshKey for %1 can't be used: give a path like ~/.ssh/id_ed25519_work, without spaces or quotes. SSH stays as it is.",
+  "popup.sshKeyOwner": "SSH key for git: %1 (%2)",
+  "popup.sshDefault": "SSH key for git: %1 (default)",
+  "popup.sshDefaultOwner": "SSH key for git: %1 (default, %2)",
+  "popup.sshCustom": "SSH for git: your own core.sshCommand",
+  "popup.sshWrongAccount": "%1 has no SSH key of its own, so git push over SSH runs as %2."
 }

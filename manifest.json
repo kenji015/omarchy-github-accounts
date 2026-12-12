@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.kenji015.github-accounts",
   "name": "GitHub Accounts",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "kenji015",
   "license": "MIT",
   "description": "Shows the active GitHub CLI account in the bar and switches between signed-in accounts, setting the matching git commit identity",

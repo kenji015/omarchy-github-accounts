@@ -132,10 +132,10 @@ test("identityFor ignores prototype keys", () => {
 
 test("git identity output parsed and compared", () => {
   const current = Model.parseGitIdentity("user.name Alice Example\nuser.email alice@example.com\n")
-  assert.deepStrictEqual(plain(current), { name: "Alice Example", email: "alice@example.com" })
+  assert.deepStrictEqual(plain(current), { name: "Alice Example", email: "alice@example.com", sshCommand: "" })
   assert.ok(Model.identityMatches(current, { name: "Alice Example", email: "alice@example.com" }))
   assert.ok(!Model.identityMatches(current, { name: "Alice Example", email: "alice@firma.de" }))
-  assert.deepStrictEqual(plain(Model.parseGitIdentity("")), { name: "", email: "" })
+  assert.deepStrictEqual(plain(Model.parseGitIdentity("")), { name: "", email: "", sshCommand: "" })
 })
 
 test("git commands are argv lists, refused for unsafe identities", () => {
@@ -160,17 +160,147 @@ test("template lists each login once, fills only the active one", () => {
   ]
   const text = Model.identitiesTemplate(accounts, "alice", { name: "Alice Example", email: "alice@example.com" })
   assert.deepStrictEqual(JSON.parse(text), {
-    alice: { name: "Alice Example", email: "alice@example.com" },
-    "alice-work": { name: "", email: "" }
+    alice: { name: "Alice Example", email: "alice@example.com", sshKey: "" },
+    "alice-work": { name: "", email: "", sshKey: "" }
   })
   assert.ok(text.endsWith("\n"))
 })
 
 test("template skips an unsafe git identity, and parsing a fresh template saves nothing yet", () => {
   const text = Model.identitiesTemplate([{ host: "github.com", login: "bob", active: true }], "bob", { name: "--evil", email: "nope" })
-  assert.deepStrictEqual(JSON.parse(text), { bob: { name: "", email: "" } })
+  assert.deepStrictEqual(JSON.parse(text), { bob: { name: "", email: "", sshKey: "" } })
   assert.deepStrictEqual(plain(Model.parseIdentities(text)), { identities: {}, error: "" })
   assert.strictEqual(Model.identitiesTemplate([], "", null), "{}\n")
+})
+
+// ---- SSH key per account ----
+
+const HOME = "/home/alice"
+const own = (path) => "ssh -i '" + path + "' -o IdentitiesOnly=yes"
+
+test("sshKey: ~ expanded, absolute kept, missing is fine", () => {
+  const ids = Model.parseIdentities(JSON.stringify({
+    alice: { name: "Alice", email: "a@b.co", sshKey: "~/.ssh/id_ed25519_alice" },
+    work: { name: "Alice", email: "a@work.co", sshKey: "/keys/work_key" },
+    plain: { name: "Alice", email: "a@c.co" }
+  }), HOME).identities
+  assert.strictEqual(ids.alice.sshKey, "/home/alice/.ssh/id_ed25519_alice")
+  assert.strictEqual(ids.work.sshKey, "/keys/work_key")
+  assert.strictEqual(ids.plain.sshKey, "")
+  assert.ok(!ids.alice.sshKeyInvalid && !ids.plain.sshKeyInvalid)
+})
+
+test("sshKey: shell-shaped or odd paths are refused, entry kept", () => {
+  for (const bad of ["~/.ssh/my key", "~/.ssh/k'; rm -rf ~; '", "$HOME/.ssh/k", "~/.ssh/`id`", "relative/key",
+                     "/a/../etc/shadow", "~user/.ssh/k", "/k\nx", 42]) {
+    const ids = Model.parseIdentities(JSON.stringify({ alice: { name: "Alice", email: "a@b.co", sshKey: bad } }), HOME).identities
+    assert.strictEqual(ids.alice.sshKey, "", String(bad))
+    assert.ok(ids.alice.sshKeyInvalid, String(bad))
+  }
+  // A HOME that isn't a plain path can't be used to expand ~ either.
+  const ids = Model.parseIdentities('{"alice":{"name":"A","email":"a@b.co","sshKey":"~/.ssh/k"}}', "/home/x y").identities
+  assert.ok(ids.alice.sshKeyInvalid)
+})
+
+test("own sshCommand recognized, a hand-written one is not", () => {
+  assert.ok(Model.isOwnSshCommand(own("/home/alice/.ssh/k")))
+  assert.strictEqual(Model.keyPathOf(own("/home/alice/.ssh/k")), "/home/alice/.ssh/k")
+  assert.ok(!Model.isOwnSshCommand("ssh -i ~/.ssh/k"))
+  assert.ok(!Model.isOwnSshCommand("ssh -i '/k' -o IdentitiesOnly=yes -v"))
+  assert.strictEqual(Model.keyPathOf("ssh -F /my/config"), "")
+})
+
+test("git output with core.sshcommand", () => {
+  const current = Model.parseGitIdentity("user.name Alice\nuser.email a@b.co\ncore.sshcommand " + own("/k/a") + "\n")
+  assert.strictEqual(current.sshCommand, own("/k/a"))
+})
+
+test("switching to an account with a key sets core.sshCommand", () => {
+  const wanted = { name: "Alice", email: "a@b.co", sshKey: "/k/a", sshKeyInvalid: false }
+  const current = { name: "Alice", email: "a@b.co", sshCommand: "" }
+  assert.deepStrictEqual(plain(Model.gitIdentityCommands(wanted, current)).slice(2), [
+    ["git", "config", "--global", "core.sshCommand", own("/k/a")]
+  ])
+  assert.ok(!Model.identityMatches(current, wanted))
+  assert.ok(Model.identityMatches({ name: "Alice", email: "a@b.co", sshCommand: own("/k/a") }, wanted))
+  assert.ok(!Model.identityMatches({ name: "Alice", email: "a@b.co", sshCommand: own("/k/other") }, wanted))
+})
+
+test("switching to an account without a key clears only the widget's own sshCommand", () => {
+  const wanted = { name: "Bob", email: "b@b.co", sshKey: "", sshKeyInvalid: false }
+  const ours = { name: "Bob", email: "b@b.co", sshCommand: own("/k/a") }
+  assert.deepStrictEqual(plain(Model.gitIdentityCommands(wanted, ours)).slice(2), [
+    ["git", "config", "--global", "--unset", "core.sshCommand"]
+  ])
+  assert.ok(!Model.identityMatches(ours, wanted))
+  const theirs = { name: "Bob", email: "b@b.co", sshCommand: "ssh -F /my/config" }
+  assert.strictEqual(Model.gitIdentityCommands(wanted, theirs).length, 2)
+  assert.ok(Model.identityMatches(theirs, wanted))
+})
+
+test("an unusable sshKey leaves SSH as it is", () => {
+  const wanted = { name: "Bob", email: "b@b.co", sshKey: "", sshKeyInvalid: true }
+  const ours = { name: "Bob", email: "b@b.co", sshCommand: own("/k/a") }
+  assert.strictEqual(Model.gitIdentityCommands(wanted, ours).length, 2)
+  assert.ok(Model.identityMatches(ours, wanted))
+})
+
+test("template carries over the widget's own key for the active account", () => {
+  const text = Model.identitiesTemplate([{ host: "github.com", login: "alice", active: true }], "alice",
+    { name: "Alice", email: "a@b.co", sshCommand: own("/home/alice/.ssh/k") })
+  assert.strictEqual(JSON.parse(text).alice.sshKey, "/home/alice/.ssh/k")
+  const other = Model.identitiesTemplate([{ host: "github.com", login: "alice", active: true }], "alice",
+    { name: "Alice", email: "a@b.co", sshCommand: "ssh -F /my/config" })
+  assert.strictEqual(JSON.parse(other).alice.sshKey, "")
+})
+
+// ---- Default SSH key ----
+
+const sshG = [
+  "user alice", "hostname github.com", "identitiesonly no",
+  "identityfile ~/.ssh/id_rsa", "identityfile ~/.ssh/id_ecdsa", "identityfile ~/.ssh/id_ed25519",
+  "identityfile ~/.ssh/my key", "identityfile /etc/ssh/$(id)", "identityfile ~/.ssh/id_rsa"
+].join("\n")
+
+test("ssh -G identity files: expanded, deduplicated, odd ones skipped", () => {
+  assert.deepStrictEqual(plain(Model.parseSshIdentityFiles(sshG, HOME)), [
+    "/home/alice/.ssh/id_rsa", "/home/alice/.ssh/id_ecdsa", "/home/alice/.ssh/id_ed25519"
+  ])
+  assert.deepStrictEqual(plain(Model.parseSshIdentityFiles("", HOME)), [])
+})
+
+test("find command only takes plain absolute paths", () => {
+  assert.deepStrictEqual(plain(Model.existingFilesCommand(["/a/k", "-delete", "rel", "/b/k"])),
+    ["find", "-L", "/a/k", "/b/k", "-maxdepth", "0", "-type", "f"])
+  assert.deepStrictEqual(plain(Model.existingFilesCommand([])), [])
+})
+
+test("first existing key follows ssh's order, not find's", () => {
+  const candidates = ["/h/.ssh/id_rsa", "/h/.ssh/id_ecdsa", "/h/.ssh/id_ed25519"]
+  assert.strictEqual(Model.firstExisting(candidates, "/h/.ssh/id_ed25519\n/h/.ssh/id_ecdsa\n"), "/h/.ssh/id_ecdsa")
+  assert.strictEqual(Model.firstExisting(candidates, ""), "")
+})
+
+test("ssh status: default key without an owner", () => {
+  const st = Model.sshStatus({ sshCommand: "" }, {}, "kenji", "/h/.ssh/id_ed25519")
+  assert.deepStrictEqual(plain(st), { kind: "default", key: "/h/.ssh/id_ed25519", owner: "", wrongAccount: false })
+})
+
+test("ssh status: default key saved for another account warns", () => {
+  const ids = { mm: { name: "M", email: "m@b.co", sshKey: "/h/.ssh/id_ed25519" }, kenji: { name: "K", email: "k@b.co", sshKey: "" } }
+  const st = Model.sshStatus({ sshCommand: "" }, ids, "kenji", "/h/.ssh/id_ed25519")
+  assert.strictEqual(st.owner, "mm")
+  assert.ok(st.wrongAccount)
+  assert.ok(!Model.sshStatus({ sshCommand: "" }, ids, "mm", "/h/.ssh/id_ed25519").wrongAccount)
+})
+
+test("ssh status: own and custom sshCommand", () => {
+  const ids = { mm: { name: "M", email: "m@b.co", sshKey: "/h/.ssh/id_ed25519" } }
+  const st = Model.sshStatus({ sshCommand: own("/h/.ssh/id_ed25519") }, ids, "mm", "/h/.ssh/id_rsa")
+  assert.deepStrictEqual(plain(st), { kind: "own", key: "/h/.ssh/id_ed25519", owner: "mm", wrongAccount: false })
+  assert.strictEqual(Model.sshStatus({ sshCommand: "ssh -F /x" }, ids, "mm", "/h/.ssh/id_ed25519").kind, "custom")
+  assert.strictEqual(Model.sshStatus({ sshCommand: "" }, ids, "mm", "").kind, "none")
+  assert.strictEqual(Model.fileName("/h/.ssh/id_ed25519"), "id_ed25519")
 })
 
 console.log(`${passed} passed`)
