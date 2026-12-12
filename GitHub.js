@@ -6,6 +6,7 @@
 
 var MAX_RESPONSE = 4 * 1024 * 1024
 var MAX_COMMITS = 30
+var MAX_REPO_COMMITS = 100
 var MAX_REPOS = 500
 var MAX_WEEKS = 54
 
@@ -86,6 +87,12 @@ function reposCommand(login) {
           "name,nameWithOwner,description,visibility,pushedAt,primaryLanguage,stargazerCount,isFork,isArchived,url"]
 }
 
+// The latest commits on one repository's default branch.
+function repoCommitsCommand(repo) {
+  if (!isSafeRepo(repo)) return []
+  return ["gh", "api", "-X", "GET", "repos/" + repo + "/commits", "-f", "per_page=" + MAX_REPO_COMMITS]
+}
+
 function cloneCommand(repo, target) {
   if (!isSafeRepo(repo) || typeof target !== "string" || target === "") return []
   return ["gh", "repo", "clone", repo, target]
@@ -156,6 +163,32 @@ function parseCommits(source, host) {
     })
   }
   return commits
+}
+
+// [{ message, author, sha, date, url }], newest first.
+function parseRepoCommits(source, host) {
+  var data = parseJson(source)
+  if (!Array.isArray(data)) return null
+  var commits = []
+  for (var i = 0; i < data.length && commits.length < MAX_REPO_COMMITS; i++) {
+    var item = data[i] || {}
+    var commit = item.commit || {}
+    var gitAuthor = commit.author || {}
+    var message = typeof commit.message === "string" ? commit.message.split(/\r?\n/)[0] : ""
+    commits.push({
+      message: text(message, 200),
+      author: item.author && isSafeLogin(item.author.login) ? item.author.login : text(gitAuthor.name, 60),
+      sha: typeof item.sha === "string" && /^[0-9a-f]{7,64}$/.test(item.sha) ? item.sha.slice(0, 7) : "",
+      date: isoDate(gitAuthor.date),
+      url: isSafeUrl(item.html_url, host, false) ? item.html_url : ""
+    })
+  }
+  return commits
+}
+
+// GitHub answers 409 for a repository without commits.
+function isEmptyRepoError(source) {
+  return /HTTP 409/.test(String(source || ""))
 }
 
 function parseRepos(source, host) {

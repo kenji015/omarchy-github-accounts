@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.kenji015.github-accounts",
   "name": "GitHub Accounts",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "kenji015",
   "license": "MIT",
   "description": "Shows the active GitHub CLI account in the bar, switches between signed-in accounts with the matching git identity and SSH key, and opens a full view with the profile, activity, commits and repositories to clone",

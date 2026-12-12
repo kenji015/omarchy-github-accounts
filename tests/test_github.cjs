@@ -129,4 +129,30 @@ test("state: last clone folder round-trips, junk ignored", () => {
   assert.strictEqual(G.statePath({ XDG_STATE_HOME: "/s/", HOME: "/h" }), "/s/omarchy/github-accounts.json")
 })
 
+test("repo commits: command checked, author login or name, links checked", () => {
+  assert.deepStrictEqual(plain(G.repoCommitsCommand("alice/my.repo")),
+    ["gh", "api", "-X", "GET", "repos/alice/my.repo/commits", "-f", "per_page=100"])
+  assert.deepStrictEqual(plain(G.repoCommitsCommand("alice/../x")), [])
+  assert.deepStrictEqual(plain(G.repoCommitsCommand("alice/..")), [])
+  const c = G.parseRepoCommits(JSON.stringify([
+    { sha: "abcdef0123456789", html_url: "https://github.com/alice/r/commit/abcdef0",
+      commit: { message: "Fix it\n\nlong body", author: { name: "Alice", date: "2026-12-01T10:00:00Z" } },
+      author: { login: "alice" } },
+    { sha: "nothex", html_url: "https://evil.example/x",
+      commit: { message: "<img src=x>", author: { name: "Someone Else", date: "yesterday" } }, author: null }
+  ]), "github.com")
+  assert.strictEqual(c.length, 2)
+  assert.strictEqual(c[0].message, "Fix it")
+  assert.strictEqual(c[0].author, "alice")
+  assert.strictEqual(c[0].sha, "abcdef0")
+  assert.strictEqual(c[1].author, "Someone Else")
+  assert.strictEqual(c[1].sha, "")
+  assert.strictEqual(c[1].date, "")
+  assert.strictEqual(c[1].url, "")
+  assert.strictEqual(G.parseRepoCommits('{"message":"Not Found"}', "github.com"), null)
+  assert.strictEqual(G.parseRepoCommits(JSON.stringify(new Array(150).fill({})), "github.com").length, 100)
+  assert.ok(G.isEmptyRepoError("gh: Git Repository is empty. (HTTP 409)"))
+  assert.ok(!G.isEmptyRepoError("gh: Not Found (HTTP 404)"))
+})
+
 console.log(`${passed} passed`)

@@ -47,8 +47,13 @@ Item {
   property string cloningRepo: ""
   property var cloneResults: ({})
   property string repoQuery: ""
-  property bool allCommits: false
-  readonly property int commitPreview: 10
+
+  // Below the activity: "commits" or "repos", and in the latter the repo whose
+  // own commits are open (null for the list).
+  property string tab: "commits"
+  property var openRepo: null
+  property var repoCommits: null
+  property string repoCommitsError: ""
 
   readonly property var shownRepos: repos ? GitHub.filterRepos(repos, repoQuery) : []
 
@@ -70,7 +75,7 @@ Item {
     opened = false
     cloneRepo = ""
     repoQuery = ""
-    allCommits = false
+    openRepo = null
   }
 
   function dismiss() {
@@ -94,6 +99,7 @@ Item {
     profile = null; calendar = null; commits = null; repos = null
     profileError = ""; calendarError = ""; commitsError = ""; reposError = ""
     cloneRepo = ""
+    openRepo = null; repoCommits = null; repoCommitsError = ""
     if (!opened || login === "") return
     start(profileProcess, GitHub.profileCommand(), login)
     start(calendarProcess, GitHub.calendarCommand(login), login)
@@ -148,6 +154,33 @@ Item {
     for (var k in cloneResults) next[k] = cloneResults[k]
     next[repo] = { ok: ok, text: message, path: path }
     cloneResults = next
+  }
+
+  function showTab(name) {
+    tab = name
+    openRepo = null
+    body.contentY = 0
+  }
+
+  // Opens a repository's own commit list, fetched each time it is opened.
+  function showRepo(repo) {
+    openRepo = repo
+    repoCommits = null
+    repoCommitsError = ""
+    body.contentY = 0
+    repoCommitsProcess.forRepo = repo.nameWithOwner
+    start(repoCommitsProcess, GitHub.repoCommitsCommand(repo.nameWithOwner), acc.activeLogin)
+  }
+
+  function closeRepo() {
+    openRepo = null
+    if (repoCommitsProcess.running) repoCommitsProcess.running = false
+    body.contentY = 0
+  }
+
+  // The account's own repos go without the owner.
+  function shortRepo(nameWithOwner) {
+    return nameWithOwner.indexOf(acc.activeLogin + "/") === 0 ? nameWithOwner.slice(acc.activeLogin.length + 1) : nameWithOwner
   }
 
   function accountValue(account) { return account.host + "/" + account.login }
@@ -219,6 +252,18 @@ Item {
   }
 
   Fetch {
+    id: repoCommitsProcess
+    property string forRepo: ""
+    onExited: function(exitCode) {
+      if (forLogin !== acc.activeLogin || !root.openRepo || forRepo !== root.openRepo.nameWithOwner) return
+      var parsed = exitCode === 0 ? GitHub.parseRepoCommits(out, root.host) : null
+      if (parsed) root.repoCommits = parsed
+      else if (GitHub.isEmptyRepoError(err)) root.repoCommits = []
+      else root.repoCommitsError = root.failure(err)
+    }
+  }
+
+  Fetch {
     id: cloneProcess
     property string target: ""
     onExited: function(exitCode) {
@@ -262,6 +307,222 @@ Item {
     verticalPadding: Style.spacing.controlPaddingY
   }
 
+  // One commit: a dim lead (repository or author), the message, sha and date.
+  // A click opens it on GitHub.
+  component CommitRow: Rectangle {
+    id: commitRow
+    property var commit: ({})
+    property string lead: ""
+    Layout.fillWidth: true
+    Layout.preferredHeight: Style.spacing.popupRowHeight
+    radius: Style.cornerRadius
+    color: commitMouse.containsMouse && commit.url ? Style.hoverFill : "transparent"
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.leftMargin: Style.space(8)
+      anchors.rightMargin: Style.space(8)
+      spacing: Style.space(10)
+
+      Label {
+        Layout.preferredWidth: Style.space(170)
+        text: commitRow.lead
+        color: root.dim
+        font.pixelSize: Style.font.bodySmall
+      }
+      Label {
+        Layout.fillWidth: true
+        text: commitRow.commit.message || ""
+      }
+      Label {
+        text: commitRow.commit.sha || ""
+        color: root.dim
+        font.pixelSize: Style.font.caption
+      }
+      Label {
+        text: root.formatDate(commitRow.commit.date)
+        color: root.dim
+        font.pixelSize: Style.font.bodySmall
+      }
+    }
+
+    MouseArea {
+      id: commitMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: commitRow.commit.url ? Qt.PointingHandCursor : Qt.ArrowCursor
+      onClicked: root.openUrl(commitRow.commit.url)
+    }
+  }
+
+  // An entry of the sidebar beside the lists.
+  component TabRow: Rectangle {
+    id: tabRow
+    property string icon: ""
+    property string label: ""
+    property string countText: ""
+    property bool selected: false
+    signal activated()
+    Layout.fillWidth: true
+    Layout.preferredHeight: Style.spacing.popupRowHeight
+    radius: Style.cornerRadius
+    color: selected ? Style.selectedFillFor(root.foreground, root.accent)
+      : tabMouse.containsMouse ? Style.hoverFill : "transparent"
+
+    RowLayout {
+      anchors.fill: parent
+      anchors.leftMargin: Style.space(10)
+      anchors.rightMargin: Style.space(10)
+      spacing: Style.space(8)
+      Label { text: tabRow.icon; color: tabRow.selected ? root.accent : root.foreground }
+      Label { Layout.fillWidth: true; text: tabRow.label; font.bold: tabRow.selected }
+      Label { text: tabRow.countText; color: root.dim; font.pixelSize: Style.font.bodySmall }
+    }
+
+    MouseArea {
+      id: tabMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: tabRow.activated()
+    }
+  }
+
+  // A repository's name with its badges, description and details.
+  component RepoSummary: ColumnLayout {
+    id: summary
+    property var repo: ({})
+    property bool large: false
+    spacing: Style.space(2)
+
+    RowLayout {
+      spacing: Style.space(6)
+      Label {
+        text: summary.repo.name || ""
+        font.bold: true
+        font.pixelSize: summary.large ? Style.font.subtitle : Style.font.body
+        Layout.maximumWidth: Style.space(420)
+      }
+      Label {
+        visible: !!summary.repo.isPrivate
+        text: "\u{F0341} " + strings.t("full.private")
+        color: root.dim
+        font.pixelSize: Style.font.caption
+      }
+      Label {
+        visible: !!summary.repo.isFork
+        text: "\u{F04C1} " + strings.t("full.fork")
+        color: root.dim
+        font.pixelSize: Style.font.caption
+      }
+      Label {
+        visible: !!summary.repo.isArchived
+        text: "\u{F120E} " + strings.t("full.archived")
+        color: root.dim
+        font.pixelSize: Style.font.caption
+      }
+    }
+
+    Label {
+      Layout.fillWidth: true
+      visible: text !== ""
+      text: summary.repo.description || ""
+      color: root.dim
+      font.pixelSize: Style.font.bodySmall
+      wrapMode: summary.large ? Text.Wrap : Text.NoWrap
+    }
+
+    Label {
+      Layout.fillWidth: true
+      text: [
+        summary.repo.language || "",
+        summary.repo.stars > 0 ? "\u{F04D2} " + Commons.I18n.formatNumber(summary.repo.stars) : "",
+        summary.repo.pushedAt ? strings.t("full.updated").arg(root.formatDate(summary.repo.pushedAt)) : ""
+      ].filter(function(part) { return part !== "" }).join("   ·   ")
+      color: root.dim
+      font.pixelSize: Style.font.caption
+    }
+  }
+
+  // The Clone button for one repository.
+  component CloneButton: IconButton {
+    property var repo: ({})
+    iconText: "\u{F01DA}"
+    text: root.cloningRepo === repo.nameWithOwner ? strings.t("full.cloning") : strings.t("full.clone")
+    enabled: root.cloningRepo === ""
+    selected: root.cloneRepo === repo.nameWithOwner
+    onClicked: root.toggleClone(repo)
+  }
+
+  // The folder field and the result line of cloning one repository.
+  component CloneControls: ColumnLayout {
+    id: cloneControls
+    property var repo: ({})
+    readonly property bool cloneOpen: !!repo.nameWithOwner && root.cloneRepo === repo.nameWithOwner
+    readonly property var result: (repo.nameWithOwner && root.cloneResults[repo.nameWithOwner]) || null
+    Layout.fillWidth: true
+    spacing: Style.space(4)
+    visible: cloneOpen || (result !== null && result.ok !== null)
+
+    RowLayout {
+      visible: cloneControls.cloneOpen
+      Layout.fillWidth: true
+      Layout.leftMargin: Style.space(10)
+      spacing: Style.space(8)
+
+      Label {
+        text: strings.t("full.cloneInto")
+        color: root.dim
+        font.pixelSize: Style.font.bodySmall
+      }
+
+      TextField {
+        Layout.fillWidth: true
+        foreground: root.foreground
+        placeholderText: strings.t("full.folderPlaceholder")
+        text: root.cloneFolder
+        onTextChanged: if (cloneControls.cloneOpen) root.cloneFolder = text
+        onAccepted: root.cloneNow(cloneControls.repo)
+        onVisibleChanged: if (visible) forceActiveFocus()
+      }
+
+      Label {
+        Layout.maximumWidth: Style.space(260)
+        text: {
+          var target = GitHub.cloneTarget(root.cloneFolder, root.home, cloneControls.repo.name)
+          return target !== "" ? "→ " + GitHub.displayFolder(target, root.home) : ""
+        }
+        color: root.dim
+        font.pixelSize: Style.font.caption
+      }
+
+      IconButton {
+        text: strings.t("full.cloneHere")
+        enabled: root.cloningRepo === "" && GitHub.cloneTarget(root.cloneFolder, root.home, cloneControls.repo.name) !== ""
+        onClicked: root.cloneNow(cloneControls.repo)
+      }
+    }
+
+    RowLayout {
+      visible: cloneControls.result !== null && cloneControls.result.ok !== null
+      Layout.fillWidth: true
+      Layout.leftMargin: Style.space(10)
+      spacing: Style.space(8)
+
+      Status {
+        text: cloneControls.result ? cloneControls.result.text : ""
+        color: cloneControls.result && cloneControls.result.ok === false ? Commons.Color.urgent : root.dim
+      }
+
+      IconButton {
+        visible: !!cloneControls.result && cloneControls.result.ok === true
+        iconText: "\u{F0DCF}"
+        text: strings.t("full.openFolder")
+        onClicked: Quickshell.execDetached(["xdg-open", cloneControls.result.path])
+      }
+    }
+  }
+
   OverlayWindow {
     id: window
     shown: root.opened
@@ -300,6 +561,7 @@ Item {
         focus: true
         Keys.onEscapePressed: {
           if (accountPicker.popupOpen) accountPicker.close()
+          else if (root.openRepo) root.closeRepo()
           else root.dismiss()
         }
 
@@ -435,341 +697,290 @@ Item {
 
           PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
 
-          // ---- Scrolling body ----------------------------------------------
-          Flickable {
-            id: body
+          // ---- Activity calendar (stays in place) -------------------------
+          SectionTitle {
+            Layout.topMargin: 0
+            text: root.calendar
+              ? strings.tn("full.activity", root.calendar.total).arg(Commons.I18n.formatNumber(root.calendar.total))
+              : strings.t("full.activityTitle")
+          }
+
+          Status {
+            visible: root.calendar === null
+            text: root.calendarError !== "" ? root.calendarError : strings.t("full.loading")
+          }
+
+          Item {
+            id: heatmap
+            visible: root.calendar !== null
             Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            contentWidth: width
-            contentHeight: content.implicitHeight
-            boundsBehavior: Flickable.StopAtBounds
+            property var hoveredDay: null
+            readonly property int weeks: root.calendar ? root.calendar.weeks.length : 0
+            readonly property real gap: Style.space(3)
+            readonly property real cell: weeks > 0 ? Math.max(4, Math.min(Style.space(14), Math.floor((width - (weeks - 1) * gap) / weeks))) : 0
+            Layout.preferredHeight: cell * 7 + gap * 6
 
-            ColumnLayout {
-              id: content
-              width: body.width
-              spacing: Style.space(8)
-
-              // ---- Activity calendar ----
-              SectionTitle {
-                Layout.topMargin: 0
-                text: root.calendar
-                  ? strings.tn("full.activity", root.calendar.total).arg(Commons.I18n.formatNumber(root.calendar.total))
-                  : strings.t("full.activityTitle")
-              }
-
-              Status {
-                visible: root.calendar === null
-                text: root.calendarError !== "" ? root.calendarError : strings.t("full.loading")
-              }
-
-              Item {
-                id: heatmap
-                visible: root.calendar !== null
-                Layout.fillWidth: true
-                property var hoveredDay: null
-                readonly property int weeks: root.calendar ? root.calendar.weeks.length : 0
-                readonly property real gap: Style.space(3)
-                readonly property real cell: weeks > 0 ? Math.max(4, Math.min(Style.space(14), Math.floor((width - (weeks - 1) * gap) / weeks))) : 0
-                Layout.preferredHeight: cell * 7 + gap * 6
-
-                Row {
+            Row {
+              spacing: heatmap.gap
+              Repeater {
+                model: root.calendar ? root.calendar.weeks : []
+                Column {
+                  required property var modelData
                   spacing: heatmap.gap
                   Repeater {
-                    model: root.calendar ? root.calendar.weeks : []
-                    Column {
+                    model: parent.modelData
+                    Rectangle {
                       required property var modelData
-                      spacing: heatmap.gap
-                      Repeater {
-                        model: parent.modelData
-                        Rectangle {
-                          required property var modelData
-                          width: heatmap.cell
-                          height: heatmap.cell
-                          radius: Math.max(1, heatmap.cell / 5)
-                          color: modelData.level === 0
-                            ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
-                            : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, [0, 0.3, 0.5, 0.75, 1][modelData.level])
+                      width: heatmap.cell
+                      height: heatmap.cell
+                      radius: Math.max(1, heatmap.cell / 5)
+                      color: modelData.level === 0
+                        ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.08)
+                        : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, [0, 0.3, 0.5, 0.75, 1][modelData.level])
 
-                          // One shared line under the grid names the hovered
-                          // day, rather than a tooltip per cell.
-                          MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onEntered: heatmap.hoveredDay = parent.modelData
-                            onExited: if (heatmap.hoveredDay === parent.modelData) heatmap.hoveredDay = null
-                          }
-                        }
+                      // One shared line under the grid names the hovered
+                      // day, rather than a tooltip per cell.
+                      MouseArea {
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onEntered: heatmap.hoveredDay = parent.modelData
+                        onExited: if (heatmap.hoveredDay === parent.modelData) heatmap.hoveredDay = null
                       }
                     }
                   }
                 }
               }
+            }
+          }
 
-              Status {
-                visible: root.calendar !== null
-                text: heatmap.hoveredDay
-                  ? strings.tn("full.dayContributions", heatmap.hoveredDay.count)
-                      .arg(Commons.I18n.formatNumber(heatmap.hoveredDay.count))
-                      .arg(root.formatDate(heatmap.hoveredDay.date))
-                  : strings.t("full.hoverDay")
+          Status {
+            visible: root.calendar !== null
+            text: heatmap.hoveredDay
+              ? strings.tn("full.dayContributions", heatmap.hoveredDay.count)
+                  .arg(Commons.I18n.formatNumber(heatmap.hoveredDay.count))
+                  .arg(root.formatDate(heatmap.hoveredDay.date))
+              : strings.t("full.hoverDay")
+          }
+
+          PanelSeparator { Layout.fillWidth: true; foreground: root.foreground }
+
+          // ---- Sidebar and the list it picks ------------------------------
+          RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: Style.space(12)
+
+            ColumnLayout {
+              Layout.preferredWidth: Style.space(190)
+              Layout.maximumWidth: Style.space(190)
+              Layout.fillWidth: false
+              Layout.fillHeight: true
+              spacing: Style.space(4)
+
+              TabRow {
+                icon: "\u{F0718}"
+                label: strings.t("full.commitsTitle")
+                countText: root.commits ? Commons.I18n.formatNumber(root.commits.length) : ""
+                selected: root.tab === "commits"
+                onActivated: root.showTab("commits")
               }
 
-              // ---- Recent commits ----
-              SectionTitle { text: strings.t("full.commitsTitle") }
-
-              Status {
-                visible: root.commits === null || root.commits.length === 0
-                text: root.commitsError !== "" ? root.commitsError
-                  : root.commits === null ? strings.t("full.loading")
-                  : strings.t("full.noCommits")
+              TabRow {
+                icon: "\u{F0645}"
+                label: strings.t("full.reposTitle")
+                countText: root.repos ? Commons.I18n.formatNumber(root.repos.length) : ""
+                selected: root.tab === "repos"
+                onActivated: root.showTab("repos")
               }
 
-              Repeater {
-                model: root.commits ? (root.allCommits ? root.commits : root.commits.slice(0, root.commitPreview)) : []
+              Item { Layout.fillHeight: true }
+            }
 
-                Rectangle {
-                  id: commitRow
-                  required property var modelData
-                  Layout.fillWidth: true
-                  Layout.preferredHeight: Style.spacing.popupRowHeight
-                  radius: Style.cornerRadius
-                  color: commitMouse.containsMouse && modelData.url !== "" ? Style.hoverFill : "transparent"
+            Rectangle {
+              Layout.preferredWidth: 1
+              Layout.fillHeight: true
+              color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.12)
+            }
 
-                  RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Style.space(8)
-                    anchors.rightMargin: Style.space(8)
-                    spacing: Style.space(10)
+            Flickable {
+              id: body
+              Layout.fillWidth: true
+              Layout.fillHeight: true
+              clip: true
+              contentWidth: width
+              contentHeight: content.implicitHeight
+              boundsBehavior: Flickable.StopAtBounds
 
-                    Label {
-                      Layout.preferredWidth: Style.space(200)
-                      // The account's own repos go without the owner.
-                      text: commitRow.modelData.repo.indexOf(acc.activeLogin + "/") === 0
-                        ? commitRow.modelData.repo.slice(acc.activeLogin.length + 1) : commitRow.modelData.repo
-                      color: root.dim
-                      font.pixelSize: Style.font.bodySmall
-                    }
-                    Label {
-                      Layout.fillWidth: true
-                      text: commitRow.modelData.message
-                    }
-                    Label {
-                      text: commitRow.modelData.sha
-                      color: root.dim
-                      font.pixelSize: Style.font.caption
-                    }
-                    Label {
-                      text: root.formatDate(commitRow.modelData.date)
-                      color: root.dim
-                      font.pixelSize: Style.font.bodySmall
-                    }
-                  }
+              ColumnLayout {
+                id: content
+                width: body.width
+                spacing: Style.space(8)
 
-                  MouseArea {
-                    id: commitMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: commitRow.modelData.url !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: root.openUrl(commitRow.modelData.url)
-                  }
-                }
-              }
-
-              IconButton {
-                visible: !!root.commits && root.commits.length > root.commitPreview
-                text: root.allCommits ? strings.t("full.fewerCommits")
-                  : strings.t("full.moreCommits").arg(Commons.I18n.formatNumber(root.commits ? root.commits.length : 0))
-                onClicked: root.allCommits = !root.allCommits
-              }
-
-              // ---- Repositories ----
-              RowLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: Style.space(14)
-                spacing: Style.space(10)
-
-                SectionTitle {
-                  Layout.topMargin: 0
-                  text: root.repos
-                    ? strings.t("full.reposTitleCount").arg(Commons.I18n.formatNumber(root.repos.length))
-                    : strings.t("full.reposTitle")
-                }
-
-                TextField {
-                  Layout.preferredWidth: Style.space(240)
-                  visible: root.repos !== null && root.repos.length > 0
-                  foreground: root.foreground
-                  placeholderText: strings.t("full.filterRepos")
-                  text: root.repoQuery
-                  onTextChanged: root.repoQuery = text
-                }
-              }
-
-              Status {
-                visible: root.repos === null || root.shownRepos.length === 0
-                text: root.reposError !== "" ? root.reposError
-                  : root.repos === null ? strings.t("full.loading")
-                  : root.repos.length === 0 ? strings.t("full.noRepos")
-                  : strings.t("full.noMatch")
-              }
-
-              Repeater {
-                model: root.shownRepos
-
+                // ---- Recent commits across the account ----
                 ColumnLayout {
-                  id: repoEntry
-                  required property var modelData
-                  readonly property bool cloneOpen: root.cloneRepo === modelData.nameWithOwner
-                  readonly property var result: root.cloneResults[modelData.nameWithOwner] || null
+                  visible: root.tab === "commits"
                   Layout.fillWidth: true
                   spacing: Style.space(4)
 
-                  BorderSurface {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: repoRow.implicitHeight + Style.space(16)
-                    radius: Style.cornerRadius
-                    color: repoEntry.cloneOpen ? Style.selectedFillFor(root.foreground, root.accent) : "transparent"
-                    borderSpec: Border.controlSpec("normal", root.foreground, root.accent)
-
-                    RowLayout {
-                      id: repoRow
-                      anchors.left: parent.left
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      anchors.leftMargin: Style.space(10)
-                      anchors.rightMargin: Style.space(8)
-                      spacing: Style.space(10)
-
-                      ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: Style.space(2)
-
-                        RowLayout {
-                          spacing: Style.space(6)
-                          Label {
-                            text: repoEntry.modelData.name
-                            font.bold: true
-                            Layout.maximumWidth: Style.space(360)
-                            MouseArea {
-                              anchors.fill: parent
-                              cursorShape: repoEntry.modelData.url !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
-                              onClicked: root.openUrl(repoEntry.modelData.url)
-                            }
-                          }
-                          Label {
-                            visible: repoEntry.modelData.isPrivate
-                            text: "\u{F0341} " + strings.t("full.private")
-                            color: root.dim
-                            font.pixelSize: Style.font.caption
-                          }
-                          Label {
-                            visible: repoEntry.modelData.isFork
-                            text: "\u{F04C1} " + strings.t("full.fork")
-                            color: root.dim
-                            font.pixelSize: Style.font.caption
-                          }
-                          Label {
-                            visible: repoEntry.modelData.isArchived
-                            text: "\u{F120E} " + strings.t("full.archived")
-                            color: root.dim
-                            font.pixelSize: Style.font.caption
-                          }
-                        }
-
-                        Label {
-                          Layout.fillWidth: true
-                          visible: text !== ""
-                          text: repoEntry.modelData.description
-                          color: root.dim
-                          font.pixelSize: Style.font.bodySmall
-                        }
-
-                        Label {
-                          Layout.fillWidth: true
-                          text: [
-                            repoEntry.modelData.language,
-                            repoEntry.modelData.stars > 0 ? "\u{F04D2} " + Commons.I18n.formatNumber(repoEntry.modelData.stars) : "",
-                            repoEntry.modelData.pushedAt !== "" ? strings.t("full.updated").arg(root.formatDate(repoEntry.modelData.pushedAt)) : ""
-                          ].filter(function(part) { return part !== "" }).join("   ·   ")
-                          color: root.dim
-                          font.pixelSize: Style.font.caption
-                        }
-                      }
-
-                      IconButton {
-                        iconText: "\u{F01DA}"
-                        text: root.cloningRepo === repoEntry.modelData.nameWithOwner ? strings.t("full.cloning") : strings.t("full.clone")
-                        enabled: root.cloningRepo === ""
-                        selected: repoEntry.cloneOpen
-                        onClicked: root.toggleClone(repoEntry.modelData)
-                      }
-                    }
+                  Status {
+                    visible: root.commits === null || root.commits.length === 0
+                    text: root.commitsError !== "" ? root.commitsError
+                      : root.commits === null ? strings.t("full.loading")
+                      : strings.t("full.noCommits")
                   }
 
-                  // Folder field, shown for the repo being cloned.
-                  RowLayout {
-                    visible: repoEntry.cloneOpen
-                    Layout.fillWidth: true
-                    Layout.leftMargin: Style.space(10)
-                    spacing: Style.space(8)
-
-                    Label {
-                      text: strings.t("full.cloneInto")
-                      color: root.dim
-                      font.pixelSize: Style.font.bodySmall
-                    }
-
-                    TextField {
-                      id: folderField
-                      Layout.fillWidth: true
-                      foreground: root.foreground
-                      placeholderText: strings.t("full.folderPlaceholder")
-                      text: root.cloneFolder
-                      onTextChanged: if (repoEntry.cloneOpen) root.cloneFolder = text
-                      onAccepted: root.cloneNow(repoEntry.modelData)
-                      onVisibleChanged: if (visible) forceActiveFocus()
-                    }
-
-                    Label {
-                      Layout.maximumWidth: Style.space(260)
-                      text: {
-                        var target = GitHub.cloneTarget(root.cloneFolder, root.home, repoEntry.modelData.name)
-                        return target !== "" ? "→ " + GitHub.displayFolder(target, root.home) : ""
-                      }
-                      color: root.dim
-                      font.pixelSize: Style.font.caption
-                    }
-
-                    IconButton {
-                      text: strings.t("full.cloneHere")
-                      enabled: root.cloningRepo === "" && GitHub.cloneTarget(root.cloneFolder, root.home, repoEntry.modelData.name) !== ""
-                      onClicked: root.cloneNow(repoEntry.modelData)
-                    }
-                  }
-
-                  RowLayout {
-                    visible: repoEntry.result !== null && repoEntry.result.ok !== null
-                    Layout.fillWidth: true
-                    Layout.leftMargin: Style.space(10)
-                    spacing: Style.space(8)
-
-                    Status {
-                      text: repoEntry.result ? repoEntry.result.text : ""
-                      color: repoEntry.result && repoEntry.result.ok === false ? Commons.Color.urgent : root.dim
-                    }
-
-                    IconButton {
-                      visible: !!repoEntry.result && repoEntry.result.ok === true
-                      iconText: "\u{F0DCF}"
-                      text: strings.t("full.openFolder")
-                      onClicked: Quickshell.execDetached(["xdg-open", repoEntry.result.path])
+                  Repeater {
+                    model: root.commits || []
+                    CommitRow {
+                      required property var modelData
+                      commit: modelData
+                      lead: root.shortRepo(modelData.repo)
                     }
                   }
                 }
-              }
 
-              Item { Layout.preferredHeight: Style.space(8) }
+                // ---- Repository list ----
+                ColumnLayout {
+                  visible: root.tab === "repos" && root.openRepo === null
+                  Layout.fillWidth: true
+                  spacing: Style.space(8)
+
+                  TextField {
+                    Layout.fillWidth: true
+                    visible: root.repos !== null && root.repos.length > 0
+                    foreground: root.foreground
+                    placeholderText: strings.t("full.filterRepos")
+                    text: root.repoQuery
+                    onTextChanged: root.repoQuery = text
+                  }
+
+                  Status {
+                    visible: root.repos === null || root.shownRepos.length === 0
+                    text: root.reposError !== "" ? root.reposError
+                      : root.repos === null ? strings.t("full.loading")
+                      : root.repos.length === 0 ? strings.t("full.noRepos")
+                      : strings.t("full.noMatch")
+                  }
+
+                  Repeater {
+                    model: root.shownRepos
+
+                    ColumnLayout {
+                      id: repoEntry
+                      required property var modelData
+                      Layout.fillWidth: true
+                      spacing: Style.space(4)
+
+                      BorderSurface {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: repoRow.implicitHeight + Style.space(16)
+                        radius: Style.cornerRadius
+                        color: root.cloneRepo === repoEntry.modelData.nameWithOwner ? Style.selectedFillFor(root.foreground, root.accent)
+                          : repoMouse.containsMouse ? Style.hoverFill : "transparent"
+                        borderSpec: Border.controlSpec("normal", root.foreground, root.accent)
+
+                        // A click on the row opens the repository's commits;
+                        // the Clone button sits above it.
+                        MouseArea {
+                          id: repoMouse
+                          anchors.fill: parent
+                          hoverEnabled: true
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: root.showRepo(repoEntry.modelData)
+                        }
+
+                        RowLayout {
+                          id: repoRow
+                          anchors.left: parent.left
+                          anchors.right: parent.right
+                          anchors.verticalCenter: parent.verticalCenter
+                          anchors.leftMargin: Style.space(10)
+                          anchors.rightMargin: Style.space(8)
+                          spacing: Style.space(10)
+
+                          RepoSummary {
+                            Layout.fillWidth: true
+                            repo: repoEntry.modelData
+                          }
+
+                          CloneButton { repo: repoEntry.modelData }
+                        }
+                      }
+
+                      CloneControls { repo: repoEntry.modelData }
+                    }
+                  }
+                }
+
+                // ---- One repository's commits ----
+                ColumnLayout {
+                  visible: root.tab === "repos" && root.openRepo !== null
+                  Layout.fillWidth: true
+                  spacing: Style.space(8)
+
+                  RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Style.space(8)
+
+                    IconButton {
+                      iconText: "\u{F004D}"
+                      text: strings.t("full.back")
+                      onClicked: root.closeRepo()
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    IconButton {
+                      iconText: "\u{F03CC}"
+                      text: strings.t("full.openOnGitHub")
+                      enabled: !!root.openRepo && root.openRepo.url !== ""
+                      onClicked: root.openUrl(root.openRepo.url)
+                    }
+
+                    CloneButton { repo: root.openRepo || ({}) }
+                  }
+
+                  RepoSummary {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Style.space(8)
+                    repo: root.openRepo || ({})
+                    large: true
+                  }
+
+                  CloneControls { repo: root.openRepo || ({}) }
+
+                  SectionTitle {
+                    Layout.topMargin: Style.space(6)
+                    Layout.leftMargin: Style.space(8)
+                    text: root.repoCommits && root.repoCommits.length > 0
+                      ? strings.tn("full.repoCommits", root.repoCommits.length).arg(Commons.I18n.formatNumber(root.repoCommits.length))
+                      : strings.t("full.commitsTitle")
+                  }
+
+                  Status {
+                    Layout.leftMargin: Style.space(8)
+                    visible: root.repoCommits === null || root.repoCommits.length === 0
+                    text: root.repoCommitsError !== "" ? root.repoCommitsError
+                      : root.repoCommits === null ? strings.t("full.loading")
+                      : strings.t("full.noRepoCommits")
+                  }
+
+                  ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Style.space(4)
+                    Repeater {
+                      model: root.repoCommits || []
+                      CommitRow {
+                        required property var modelData
+                        commit: modelData
+                        lead: modelData.author
+                      }
+                    }
+                  }
+                }
+
+                Item { Layout.preferredHeight: Style.space(8) }
+              }
             }
           }
         }

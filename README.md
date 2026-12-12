@@ -14,8 +14,9 @@ English and German are included. Other languages show English.
 
 - **Account:** the avatar, a dropdown to switch accounts (the same switch as in the card, git identity and SSH key included) and **+** to sign in with another account.
 - **Activity:** the contribution calendar of the last year, colored with your theme's accent. Point at a day to see its count.
-- **Recent commits:** the account's latest commits across the repositories it can read, ten at first and up to thirty on request. Clicking one opens it on GitHub.
-- **Repositories:** every repository the account owns, private ones included, with a filter. **Clone** asks for a folder and runs `gh repo clone` into a new subfolder named after the repository. Git has no default folder for clones, so the field starts empty; after that it suggests the folder you used last, which is kept in `~/.local/state/omarchy/github-accounts.json`.
+- Below it, a sidebar switches between **Recent commits** and **Repositories**, so neither is a long scroll away.
+- **Recent commits:** the account's latest thirty commits across the repositories it can read. Clicking one opens it on GitHub.
+- **Repositories:** every repository the account owns, private ones included, with a filter. Clicking a repository shows its latest hundred commits on the default branch, with their authors; **Back** or Esc returns to the list. **Clone** asks for a folder and runs `gh repo clone` into a new subfolder named after the repository. Git has no default folder for clones, so the field starts empty; after that it suggests the folder you used last, which is kept in `~/.local/state/omarchy/github-accounts.json`.
 
 Esc or a click outside the window closes it.
 
@@ -75,7 +76,7 @@ To keep your email private, use your GitHub noreply address (`ID+login@users.nor
 
 - **Changes:** the active `gh` account (`~/.config/gh/hosts.yml`, through `gh auth switch`) and in your global git config `user.name`, `user.email` and, for accounts with an `sshKey`, `core.sshCommand`, through `git config --global`. Git for HTTPS remotes signs in through `gh` when you've run `gh auth setup-git`, so pushes follow the active account too.
 - **Doesn't change:** your SSH keys or `~/.ssh/config`. Without an `sshKey`, `git push` over SSH uses your usual key, whichever account is active. Settings inside a single repository (`git config user.email` or `core.sshCommand` there) win over the global ones.
-- **Network:** the bar widget and its card make no network requests. They read `gh`'s local config file instead of running `gh auth status`, which would query GitHub. The full view talks to GitHub only while it's open: when it opens, when you switch accounts in it, and on Refresh. It asks for the profile, the contribution calendar (GraphQL), a commit search and the repository list, all through `gh` as the active account, and loads the avatar image. Clone runs `gh repo clone`. Nothing runs in the background, and the widget never reads your tokens; `gh` uses them itself.
+- **Network:** the bar widget and its card make no network requests. They read `gh`'s local config file instead of running `gh auth status`, which would query GitHub. The full view talks to GitHub only while it's open: when it opens, when you switch accounts in it, and on Refresh. It asks for the profile, the contribution calendar (GraphQL), a commit search and the repository list, and a repository's commits when you open it, all through `gh` as the active account, and loads the avatar image. Clone runs `gh repo clone`. Nothing runs in the background, and the widget never reads your tokens; `gh` uses them itself.
 
 ## Limitations
 

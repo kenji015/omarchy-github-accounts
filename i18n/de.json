@@ -43,7 +43,6 @@
   "full.commitsTitle": "Letzte Commits",
   "full.noCommits": "Keine Commits gefunden.",
   "full.reposTitle": "Repositories",
-  "full.reposTitleCount": "Repositories (%1)",
   "full.filterRepos": "Repositories filtern",
   "full.noRepos": "Dieses Konto hat noch keine Repositories.",
   "full.noMatch": "Kein Repository passt zum Filter.",
@@ -62,6 +61,10 @@
   "full.openFolder": "Ordner öffnen",
   "full.loading": "Lädt…",
   "full.loadFailed": "Konnte nicht von GitHub laden",
-  "full.moreCommits": "Alle %1 Commits zeigen",
-  "full.fewerCommits": "Weniger zeigen"
+  "full.back": "Zurück",
+  "full.repoCommits": {
+    "one": "%1 letzter Commit",
+    "other": "%1 letzte Commits"
+  },
+  "full.noRepoCommits": "Dieses Repository hat noch keine Commits."
 }
