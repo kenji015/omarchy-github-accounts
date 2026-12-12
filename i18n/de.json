@@ -1,0 +1,19 @@
+{
+  "tooltip.active": "GitHub: %1 (%2)",
+  "tooltip.none": "Nicht bei GitHub angemeldet",
+  "tooltip.mismatch": "GitHub: %1, aber Git committet unter einer anderen Identität",
+  "popup.title": "GitHub-Konten",
+  "popup.none": "Noch kein Konto angemeldet.",
+  "popup.switching": "Wechsle zu %1…",
+  "popup.switchFailed": "Wechsel fehlgeschlagen: %1",
+  "popup.switchFailedGeneric": "die GitHub CLI hat einen Fehler gemeldet",
+  "popup.gitFailedGeneric": "git konnte die Identität nicht setzen",
+  "popup.gitIdentity": "Git: %1 <%2>",
+  "popup.gitIdentityNone": "Git: keine globale Identität gesetzt",
+  "popup.mismatch": "Diese Identität gehört nicht zu %1. Klicke auf das Konto, um seine zu übernehmen.",
+  "popup.noIdentity": "Für %1 ist keine Git-Identität hinterlegt, Git bleibt unverändert. Trag sie unter „Identitäten bearbeiten“ ein.",
+  "popup.identitiesInvalid": "github-accounts.json ist kein gültiges JSON.",
+  "popup.add": "Konto hinzufügen…",
+  "popup.editIdentities": "Identitäten bearbeiten…",
+  "popup.hint": "Wechselt das gh-Konto und die globale Git-Identität. SSH-Schlüssel bleiben unverändert."
+}

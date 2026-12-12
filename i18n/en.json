@@ -1,0 +1,19 @@
+{
+  "tooltip.active": "GitHub: %1 (%2)",
+  "tooltip.none": "Not signed in to GitHub",
+  "tooltip.mismatch": "GitHub: %1, but git commits under another identity",
+  "popup.title": "GitHub accounts",
+  "popup.none": "No account signed in yet.",
+  "popup.switching": "Switching to %1…",
+  "popup.switchFailed": "Could not switch: %1",
+  "popup.switchFailedGeneric": "the GitHub CLI reported an error",
+  "popup.gitFailedGeneric": "git could not set the identity",
+  "popup.gitIdentity": "Git: %1 <%2>",
+  "popup.gitIdentityNone": "Git: no global identity set",
+  "popup.mismatch": "This identity doesn't belong to %1. Click the account to set its own.",
+  "popup.noIdentity": "No git identity saved for %1, so git stays as it is. Add one under Edit identities.",
+  "popup.identitiesInvalid": "github-accounts.json is not valid JSON.",
+  "popup.add": "Add account…",
+  "popup.editIdentities": "Edit identities…",
+  "popup.hint": "Switches the gh account and the global git identity. SSH keys stay as they are."
+}
