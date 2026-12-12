@@ -3,10 +3,21 @@
 A bar widget for the Omarchy shell that shows which GitHub account the GitHub CLI (`gh`) is signed in with, and switches between your signed-in accounts in one click. When you switch, it also sets the global git commit identity (`user.name` and `user.email`) that belongs to that account and, if you saved one, the SSH key git pushes with.
 
 - The bar shows the GitHub icon and the active login. It turns to the theme's alert color when git would commit under an identity that doesn't belong to the active account.
-- Clicking it opens a card that lists every signed-in account (grouped by host for GitHub Enterprise), the current git identity, **Add account…** and **Edit identities…**.
+- Clicking it opens a card that lists every signed-in account (grouped by host for GitHub Enterprise), the current git identity, **Full view…**, **Add account…** and **Edit identities…**.
 - Clicking another account runs `gh auth switch`, then `git config --global user.name`, `user.email` and, with a saved key, `core.sshCommand`. Clicking the active account puts its identity back if it was changed elsewhere.
 
 English and German are included. Other languages show English.
+
+## Full view
+
+**Full view…** in the card opens a window with the active account's GitHub profile:
+
+- **Account:** the avatar, a dropdown to switch accounts (the same switch as in the card, git identity and SSH key included) and **+** to sign in with another account.
+- **Activity:** the contribution calendar of the last year, colored with your theme's accent. Point at a day to see its count.
+- **Recent commits:** the account's latest commits across the repositories it can read, ten at first and up to thirty on request. Clicking one opens it on GitHub.
+- **Repositories:** every repository the account owns, private ones included, with a filter. **Clone** asks for a folder and runs `gh repo clone` into a new subfolder named after the repository. Git has no default folder for clones, so the field starts empty; after that it suggests the folder you used last, which is kept in `~/.local/state/omarchy/github-accounts.json`.
+
+Esc or a click outside the window closes it.
 
 ## Requirements
 
@@ -64,7 +75,7 @@ To keep your email private, use your GitHub noreply address (`ID+login@users.nor
 
 - **Changes:** the active `gh` account (`~/.config/gh/hosts.yml`, through `gh auth switch`) and in your global git config `user.name`, `user.email` and, for accounts with an `sshKey`, `core.sshCommand`, through `git config --global`. Git for HTTPS remotes signs in through `gh` when you've run `gh auth setup-git`, so pushes follow the active account too.
 - **Doesn't change:** your SSH keys or `~/.ssh/config`. Without an `sshKey`, `git push` over SSH uses your usual key, whichever account is active. Settings inside a single repository (`git config user.email` or `core.sshCommand` there) win over the global ones.
-- **Network:** none. The widget reads `gh`'s local config file instead of running `gh auth status`, which would query GitHub. Tokens are never read; they stay in your keyring or in `gh`'s config.
+- **Network:** the bar widget and its card make no network requests. They read `gh`'s local config file instead of running `gh auth status`, which would query GitHub. The full view talks to GitHub only while it's open: when it opens, when you switch accounts in it, and on Refresh. It asks for the profile, the contribution calendar (GraphQL), a commit search and the repository list, all through `gh` as the active account, and loads the avatar image. Clone runs `gh repo clone`. Nothing runs in the background, and the widget never reads your tokens; `gh` uses them itself.
 
 ## Limitations
 
@@ -84,10 +95,11 @@ Removing the widget leaves your `gh` accounts and git config as they are.
 
 ## Development
 
-The parsing and command building live in `Model.js`, with tests:
+The parsing and command building live in `Model.js` (accounts, identities, SSH) and `GitHub.js` (the full view's data and cloning), with tests:
 
 ```bash
 node tests/test_model.cjs
+node tests/test_github.cjs
 omarchy plugin validate .
 omarchy agent look plugin .
 ```

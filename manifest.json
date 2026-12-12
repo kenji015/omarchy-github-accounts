@@ -2,12 +2,18 @@
   "schemaVersion": 1,
   "id": "io.github.kenji015.github-accounts",
   "name": "GitHub Accounts",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "kenji015",
   "license": "MIT",
-  "description": "Shows the active GitHub CLI account in the bar and switches between signed-in accounts, setting the matching git commit identity",
-  "kinds": ["bar-widget"],
-  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "description": "Shows the active GitHub CLI account in the bar, switches between signed-in accounts with the matching git identity and SSH key, and opens a full view with the profile, activity, commits and repositories to clone",
+  "kinds": [
+    "bar-widget",
+    "panel"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml",
+    "panel": "FullView.qml"
+  },
   "barWidget": {
     "displayName": "GitHub Accounts",
     "description": "Shows the active GitHub CLI account and switches between signed-in accounts",
